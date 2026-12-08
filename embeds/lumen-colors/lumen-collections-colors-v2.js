@@ -333,26 +333,57 @@ function cardActionNotice(message){
  el.textContent=message;el.hidden=false;clearTimeout(cardToastTimer);cardToastTimer=setTimeout(()=>{el.hidden=true},3500);
 }
 function setCardAction(button,kind,label){button.innerHTML=cardActionIcon(kind);button.title=label;button.setAttribute('aria-label',label)}
+const cardPngCache=new Map();
+function cardPng(p){
+ const key=imageKey(p,'retail');
+ if(cardPngCache.has(key))return cardPngCache.get(key);
+ const entry={blob:null,promise:null};
+ entry.promise=image916(p,'retail','image/png').then(file=>{
+  if(!file||file.type!=='image/png'||!file.size)throw Error('PNG indisponível');
+  entry.blob=new Blob([file],{type:'image/png'});return entry.blob;
+ }).catch(e=>{cardPngCache.delete(key);throw e});
+ cardPngCache.set(key,entry);
+ if(cardPngCache.size>8)cardPngCache.delete(cardPngCache.keys().next().value);
+ return entry;
+}
+function showCardPhoto(file,caption,copyMode){
+ const old=document.getElementById('ll-card-photo-fallback');if(old)old.remove();
+ const url=URL.createObjectURL(file),box=document.createElement('div');
+ box.id='ll-card-photo-fallback';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Foto do produto');
+ box.style.cssText='position:fixed;inset:0;z-index:2147483640;background:#20170eea;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box';
+ const panel=document.createElement('div');panel.style.cssText='background:white;border-radius:15px;padding:14px;width:min(100%,360px);max-height:90dvh;overflow:auto;text-align:center;color:#493626;font:14px Arial,sans-serif';
+ const title=document.createElement('p');title.textContent=copyMode?'Toque e segure a foto para copiar ou salvar.':'Compartilhe ou salve a foto do produto.';panel.append(title);
+ const img=document.createElement('img');img.src=url;img.alt='Foto do produto';img.style.cssText='display:block;margin:0 auto 12px;max-width:100%;max-height:55vh;object-fit:contain;-webkit-touch-callout:default;user-select:auto';panel.append(img);
+ function btn(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='display:block;width:100%;margin:6px 0;padding:12px;border:1px solid #80654e;background:white;color:#493626;border-radius:8px;font:600 14px Arial';b.onclick=fn;panel.append(b);return b}
+ if(copyMode&&typeof ClipboardItem==='function'&&navigator.clipboard?.write)btn('Tentar copiar novamente',()=>{
+  try{const png=new Blob([file],{type:'image/png'});Promise.resolve(navigator.clipboard.write([new ClipboardItem({'image/png':png})])).then(()=>{close();cardActionNotice('Imagem copiada! Agora é só colar.')}).catch(()=>{title.textContent='A cópia foi bloqueada. Toque e segure a foto ou use Compartilhar.'})}catch(e){title.textContent='A cópia foi bloqueada. Toque e segure a foto ou use Compartilhar.'}
+ });
+ if(typeof navigator.share==='function')btn('Compartilhar imagem',()=>{
+  const f=file instanceof File?file:new File([file],'Lumen-produto.'+(file.type==='image/png'?'png':'jpg'),{type:file.type});
+  const data={files:[f]};if(caption)data.text=caption;
+  try{if(navigator.canShare&&!navigator.canShare({files:[f]}))throw Error('Formato indisponível');Promise.resolve(navigator.share(data)).then(close).catch(e=>{if(e?.name!=='AbortError')title.textContent='Use Salvar imagem ou toque e segure a foto.'})}catch(e){title.textContent='Use Salvar imagem ou toque e segure a foto.'}
+ });
+ btn('Salvar imagem',()=>{const a=document.createElement('a');a.href=url;a.download=file.name||('Lumen-produto.'+(file.type==='image/png'?'png':'jpg'));document.body.append(a);a.click();a.remove()});
+ function close(){box.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+ btn('Fechar',close);box.append(panel);box.addEventListener('click',e=>{if(e.target===box)close()});document.body.append(box);
+}
 function copyCardImage(li,button){
  if(button.disabled)return;
  const p=productInfo(li);
  if(!p){cardActionNotice('Produto indisponível.');return}
  if(!inventoryReady(li)){cardActionNotice('Consultando estoque. Tente novamente em instantes.');return}
- if(typeof ClipboardItem!=='function'||!navigator.clipboard?.write){cardActionNotice('Este navegador não permite copiar imagens. Use o botão de compartilhar.');return}
  button.disabled=true;setCardAction(button,'busy','Copiando imagem');
- // Safari needs clipboard.write during the original click, not after image generation.
- // PNG is the portable image MIME type for ClipboardItem.
- let png;
+ const entry=cardPng(p);
+ const fallback=()=>entry.promise.then(blob=>showCardPhoto(blob,'',true)).catch(e=>{console.warn('Lúmen gerar PNG',e);cardActionNotice('Não foi possível preparar esta foto. Tente novamente.')});
+ const reset=()=>{button.disabled=false;setCardAction(button,'copy','Copiar foto com preço e numeração')};
+ let result;
  try{
-  png=image916(p,'retail','image/png');
-  const item=new ClipboardItem({'image/png':png});
-  Promise.resolve(navigator.clipboard.write([item])).then(()=>{
-   setCardAction(button,'done','Imagem copiada');cardActionNotice('Imagem copiada! Agora é só colar.');
-  }).catch(e=>{
-   console.warn('Lúmen copiar imagem',e);cardActionNotice('Não foi possível copiar a imagem. Verifique a permissão do navegador e tente novamente.');
-  }).finally(()=>{setTimeout(()=>{button.disabled=false;setCardAction(button,'copy','Copiar foto com preço e numeração')},1200)});
- }catch(e){png?.catch(()=>{});button.disabled=false;setCardAction(button,'copy','Copiar foto com preço e numeração');cardActionNotice('Não foi possível copiar a imagem neste navegador.')}
+  if(typeof ClipboardItem!=='function'||!navigator.clipboard?.write)throw Error('Clipboard indisponível');
+  result=navigator.clipboard.write([new ClipboardItem({'image/png':entry.blob||entry.promise})]);
+ }catch(e){console.warn('Lúmen copiar imagem',e);fallback().finally(reset);return}
+ Promise.resolve(result).then(()=>{setCardAction(button,'done','Imagem copiada');cardActionNotice('Imagem copiada! Agora é só colar.');setTimeout(reset,1000)},e=>{console.warn('Lúmen copiar imagem',e);fallback().finally(reset)});
 }
+
 function desktopSizes(li){
  if(!matchMedia('(min-width:1025px)').matches||li.dataset.llChipFallback==='yes')return;
  const opts=li.querySelector('[data-hook="product-item-options"]'),drop=opts?.querySelector('button[data-hook="dropdown-base"]');
@@ -532,11 +563,16 @@ function buildBatchProducts(){
 
 
 async function igPhoto(url){
-if(!url)return null;
-try{const r=await fetch(url,{mode:'cors'});if(!r.ok)throw Error('PHOTO');
-const blob=await r.blob();if(typeof createImageBitmap==='function')return await createImageBitmap(blob);
-return await new Promise((ok,no)=>{const u=URL.createObjectURL(blob),im=new Image();im.onload=()=>{URL.revokeObjectURL(u);ok(im)};im.onerror=()=>{URL.revokeObjectURL(u);no(Error('PHOTO'))};im.src=u})}
-catch(e){return null}}
+ if(!url)return null;
+ function loadImage(src){return new Promise((ok,no)=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>ok(im);im.onerror=()=>no(Error('PHOTO'));im.src=src})}
+ try{
+  const r=await fetch(url,{mode:'cors'});if(!r.ok)throw Error('PHOTO');
+  const blob=await r.blob();
+  if(typeof createImageBitmap==='function'){try{return await createImageBitmap(blob)}catch(e){}}
+  const objectUrl=URL.createObjectURL(blob);try{return await loadImage(objectUrl)}finally{URL.revokeObjectURL(objectUrl)}
+ }catch(e){try{return await loadImage(url)}catch(e2){console.warn('Lúmen carregar foto',e2);return null}}
+}
+
 function pageNumbers(doc,current){
  const result=[];
  for(const a of doc.querySelectorAll('[data-hook="product-list-pagination-link-seo-link"]')){
@@ -623,8 +659,8 @@ function fromCatalog(p){
  let available=[];
  if(sizeIndex>=0){
   const choices=options[sizeIndex].selections||[];
-  available=choices.filter(c=>c.visible!==false&&numeric(trim(c.value||c.description))&&
-   (p.isManageProductItems&&items.length?live.some(v=>String(v.optionsSelections?.[sizeIndex])===String(c.id)):c.inStock!==false)).map(c=>trim(c.value||c.description));
+  available=choices.filter(c=>c.visible!==false&&numeric(trim(c.description||c.key||c.value).replace(/^(\d{2})\s*[-–]\s*(\d{2})$/,'$1/$2'))&&
+   (p.isManageProductItems&&items.length?live.some(v=>String(v.optionsSelections?.[sizeIndex])===String(c.id)):c.inStock!==false)).map(c=>trim(c.description||c.key||c.value).replace(/^(\d{2})\s*[-–]\s*(\d{2})$/,'$1/$2'));
  }
  const inv=p.inventory||{};
  let inStock=p.isInStock===true;
@@ -922,27 +958,21 @@ cleanPending.add(p.link);cleanJobs.push(p);function work(){if(cleanActive>=1||!c
 const x=cleanJobs.shift();cleanActive++;cleanPhoto(x).then(f=>{cleanFiles.set(x.link,f);document.querySelectorAll('.ll-foot button').forEach(b=>{if(b.classList.contains('ll-card-share')&&b.dataset.preparing==='1'&&b.closest('[data-hook="product-list-grid-item"]')?.querySelector('[data-hook="product-item-container"]')?.href===x.link){delete b.dataset.preparing;setCardAction(b,'share','Compartilhar produto')}});}).catch(e=>{cleanFailures.add(x.link);console.warn('Lumen foto limpa',e)}).finally(()=>{cleanPending.delete(x.link);cleanActive--;work()})}
 while(cleanActive<1&&cleanJobs.length)work()}
 function shareSingleNative(li,button){
- const p=productInfo(li);if(!p)return;
- const file=cleanFiles.get(p.link);
- if(!file){
-  if(cleanFailures.has(p.link)){noteNative('A foto deste modelo está indisponível.');return}
-  warmClean(p);button.dataset.preparing='1';setCardAction(button,'busy','Preparando foto');
-  cardActionNotice('Preparando a foto. Toque novamente no ícone de compartilhar.');return;
- }
- if(typeof navigator.share!=='function'){noteNative('Abra a página no Safari para compartilhar fotos.');return}
+ const p=productInfo(li);if(!p||button.disabled)return;
+ if(!inventoryReady(li)){cardActionNotice('Consultando estoque. Tente novamente em instantes.');return}
  const caption=['✨ *'+p.title+'*','🛍️ *Valor de varejo:* '+p.price,
  '📦 *Valor de atacado:* '+p.wholesale,
  '👟 *Numerações disponíveis:* '+(p.sizes.join(', ')||'Consultar disponibilidade'),
  '🔗 *Link de compra:* '+p.link].join('\n\n');
- let result;
+ const file=cleanFiles.get(p.link);
+ if(!file){
+  button.disabled=true;setCardAction(button,'busy','Preparando foto');
+  cleanPhoto(p).then(f=>{cleanFiles.set(p.link,f);showCardPhoto(f,caption,false)}).catch(e=>{console.warn('Lúmen compartilhar foto',e);cardActionNotice('Não foi possível preparar esta foto. Tente novamente.')}).finally(()=>{button.disabled=false;setCardAction(button,'share','Compartilhar produto')});return;
+ }
  try{
-  // Safari requires that share runs before clipboard or any awaited action.
-  result=navigator.share({files:[file],text:caption,title:p.title});
- }catch(e){noteNative('Falha ao abrir compartilhamento: '+(e.message||'tente novamente'));return}
- Promise.resolve(result).then(()=>{
-  // Clipboard fallback only AFTER the native share, never before.
-  if(navigator.clipboard?.writeText)navigator.clipboard.writeText(caption).catch(()=>{});
- }).catch(e=>{if(e?.name!=='AbortError')noteNative('Erro no envio da foto: '+(e.message||'tente novamente'))});
+  if(typeof navigator.share!=='function'||(navigator.canShare&&!navigator.canShare({files:[file]})))throw Error('Compartilhamento indisponível');
+  Promise.resolve(navigator.share({files:[file],text:caption,title:p.title})).catch(e=>{if(e?.name!=='AbortError')showCardPhoto(file,caption,false)});
+ }catch(e){showCardPhoto(file,caption,false)}
 }
 
 /* The secondary dialog lets the customer choose image design and quantity.
