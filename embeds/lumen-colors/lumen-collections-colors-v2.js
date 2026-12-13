@@ -346,6 +346,27 @@ function cardPng(p){
  if(cardPngCache.size>8)cardPngCache.delete(cardPngCache.keys().next().value);
  return entry;
 }
+// Preserve the clean JPEG and offer a text-only backup when a share target drops the caption.
+function copyShareCaption(caption){
+ if(!caption)return Promise.resolve(false);
+ try{
+  if(navigator.clipboard?.writeText)return Promise.resolve(navigator.clipboard.writeText(caption)).then(()=>true,()=>false);
+  const t=document.createElement('textarea');t.value=caption;t.setAttribute('readonly','');t.style.cssText='position:fixed;left:-9999px;top:0';document.body.append(t);t.select();
+  let ok=false;try{ok=document.execCommand('copy')}finally{t.remove()}return Promise.resolve(ok);
+ }catch(_){return Promise.resolve(false)}
+}
+function shareCleanWithCaption(file,caption,title){
+ // Copy begins during the tap, but never await it before opening native share.
+ // Some iOS targets consume only the image; the clipboard remains a separate fallback.
+ const copied=copyShareCaption(caption);
+ let result;
+ try{result=navigator.share({files:[file],text:caption,title:title||''});}
+ catch(e){return Promise.reject(e);}
+ return Promise.resolve(result).then(()=>copied).then(ok=>{
+  if(ok)cardActionNotice('Foto compartilhada. Se a legenda não aparecer, toque em Colar.');
+  else cardActionNotice('Foto compartilhada. Confira a legenda no aplicativo.');
+ });
+}
 function showCardPhoto(file,caption,copyMode){
  const old=document.getElementById('ll-card-photo-fallback');if(old)old.remove();
  const url=URL.createObjectURL(file),box=document.createElement('div');
@@ -358,10 +379,14 @@ function showCardPhoto(file,caption,copyMode){
  if(copyMode&&typeof ClipboardItem==='function'&&navigator.clipboard?.write)btn('Tentar copiar novamente',()=>{
   try{const png=new Blob([file],{type:'image/png'});Promise.resolve(navigator.clipboard.write([new ClipboardItem({'image/png':png})])).then(()=>{close();cardActionNotice('Imagem copiada! Agora é só colar.')}).catch(()=>{title.textContent='A cópia foi bloqueada. Toque e segure a foto ou use Compartilhar.'})}catch(e){title.textContent='A cópia foi bloqueada. Toque e segure a foto ou use Compartilhar.'}
  });
+ if(caption&&!copyMode){
+  const text=document.createElement('textarea');text.readOnly=true;text.value=caption;text.setAttribute('aria-label','Legenda do produto');text.style.cssText='width:100%;box-sizing:border-box;min-height:100px;resize:vertical;font:13px Arial;color:#493626;border:1px solid #d7c9b8;border-radius:8px;padding:8px;user-select:text;-webkit-user-select:text';panel.append(text);
+  btn('Copiar legenda',()=>{copyShareCaption(caption).then(ok=>{if(ok)title.textContent='Legenda copiada. Cole no WhatsApp.';else{text.focus();text.select();title.textContent='Selecione e copie a legenda acima.'}})});
+ }
  if(typeof navigator.share==='function')btn('Compartilhar imagem',()=>{
   const f=file instanceof File?file:new File([file],'Lumen-produto.'+(file.type==='image/png'?'png':'jpg'),{type:file.type});
   const data={files:[f]};if(caption)data.text=caption;
-  try{if(navigator.canShare&&!navigator.canShare({files:[f]}))throw Error('Formato indisponível');Promise.resolve(navigator.share(data)).then(close).catch(e=>{if(e?.name!=='AbortError')title.textContent='Use Salvar imagem ou toque e segure a foto.'})}catch(e){title.textContent='Use Salvar imagem ou toque e segure a foto.'}
+  try{if(navigator.canShare&&!navigator.canShare({files:[f]}))throw Error('Formato indisponível');(caption?shareCleanWithCaption(f,caption,''):Promise.resolve(navigator.share(data))).then(close).catch(e=>{if(e?.name!=='AbortError')title.textContent='Use Salvar imagem ou toque e segure a foto.'})}catch(e){title.textContent='Use Salvar imagem ou toque e segure a foto.'}
  });
  btn('Salvar imagem',()=>{const a=document.createElement('a');a.href=url;a.download=file.name||('Lumen-produto.'+(file.type==='image/png'?'png':'jpg'));document.body.append(a);a.click();a.remove()});
  function close(){box.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
@@ -971,7 +996,7 @@ function shareSingleNative(li,button){
  }
  try{
   if(typeof navigator.share!=='function'||(navigator.canShare&&!navigator.canShare({files:[file]})))throw Error('Compartilhamento indisponível');
-  Promise.resolve(navigator.share({files:[file],text:caption,title:p.title})).catch(e=>{if(e?.name!=='AbortError')showCardPhoto(file,caption,false)});
+  shareCleanWithCaption(file,caption,p.title).catch(e=>{if(e?.name!=='AbortError')showCardPhoto(file,caption,false)});
  }catch(e){showCardPhoto(file,caption,false)}
 }
 
