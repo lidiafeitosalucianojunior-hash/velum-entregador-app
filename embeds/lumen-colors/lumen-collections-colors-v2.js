@@ -838,8 +838,8 @@ function storySoftShade(ctx,cx,cy,rx,ry){
  g.addColorStop(.72,'rgba(0,0,0,.12)');g.addColorStop(1,'rgba(0,0,0,0)');
  ctx.fillStyle=g;ctx.fillRect(-1,-1,2,2);ctx.restore();
 }
-function storyRetailCard(ctx,retail,available){
- const x=64,top=210,h=82,sy=310,sh=70;
+function storyRetailCard(ctx,retail,available,sizesOnly=false){
+ const x=64,top=210,h=82,sy=sizesOnly?210:310,sh=70;
  ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.lineCap='round';
  function rounded(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
  function gold(x,y,w,h){const g=ctx.createLinearGradient(x,y,x+w,y+h);g.addColorStop(0,'#bb9056');g.addColorStop(.4,'#f2d49c');g.addColorStop(.75,'#c59a60');g.addColorStop(1,'#ead0a0');return g;}
@@ -854,13 +854,15 @@ function storyRetailCard(ctx,retail,available){
  let [a,b]=measure();const sw=Math.max(330,Math.min(820,a+b+108));
  while(a+b>sw-98&&size>18){size--;[a,b]=measure();}
  const maxW=sizes?Math.max(w,sw):w;
- storySoftShade(ctx,x+maxW/2,sizes?top+82:top+h/2,maxW/2+108,sizes?164:105);
+ storySoftShade(ctx,x+(sizesOnly?sw:maxW)/2,sizesOnly?sy+sh/2:sizes?top+82:top+h/2,(sizesOnly?sw:maxW)/2+108,sizesOnly?105:sizes?164:105);
+ if(!sizesOnly){
  const bg=ctx.createLinearGradient(x,top,x+w,top+h);bg.addColorStop(0,'rgba(132,78,38,.48)');bg.addColorStop(1,'rgba(76,39,18,.56)');
  rounded(x,top,w,h,h/2);ctx.fillStyle=bg;ctx.fill();border(x,top,w,h);
  const cream=ctx.createLinearGradient(x,top,x+creamW,top+h);cream.addColorStop(0,'rgba(255,236,208,.82)');cream.addColorStop(1,'rgba(247,221,182,.80)');
  rounded(x+1.5,top+1.5,creamW-1.5,h-3,(h-3)/2);ctx.fillStyle=cream;ctx.fill();
  ctx.font='bold '+priceSize+'px Georgia, "Times New Roman", serif';ctx.fillStyle='#542807';ctx.fillText(retail,x+creamW/2,top+h/2+2);
  heart(x+w-38,top+h/2+1);
+ }
  if(sizes){
   const glass=ctx.createLinearGradient(x,sy,x+sw,sy+sh);glass.addColorStop(0,'rgba(110,62,30,.42)');glass.addColorStop(1,'rgba(72,38,20,.48)');
   rounded(x,sy,sw,sh,sh/2);ctx.fillStyle=glass;ctx.fill();border(x,sy,sw,sh);
@@ -962,25 +964,30 @@ function nativeLimit(files){
 }
 function noteNative(message){shareNotice=message;updateShareControl()}
 const cleanFiles=new Map(),cleanPending=new Set(),cleanJobs=[],cleanFailures=new Set();
+function shareAvailable(p){return [...new Set((p.sizes||[]).map(n=>String(n).trim()).filter(n=>/^\d{2}(?:\/\d{1,2})?$/.test(n)))].sort((a,b)=>parseInt(a,10)-parseInt(b,10)).join(' · ')}
+function shareImageKey(p){return JSON.stringify([p.link,p.photo,shareAvailable(p)])}
+function shareCardPhoto(p){const available=shareAvailable(p);if(!available)throw Error('Numerações não disponíveis');return cleanPhoto(p,available)}
+
 const cleanCardsWatched=new WeakSet();
 const cleanObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
  for(const entry of entries){if(!entry.isIntersecting)continue;const li=entry.target;
  const p=productInfo(li);if(p)warmClean(p);cleanObserver.unobserve(li);}
 },{rootMargin:'420px 0px 420px 0px'}):null;
 let cleanActive=0;
-async function cleanPhoto(p){
+async function cleanPhoto(p,available=""){
 const photo=await igPhoto(p.photo);if(!photo?.width||!photo?.height)throw Error('Foto indisponível');
 try{const canvas=document.createElement('canvas');canvas.width=1440;canvas.height=2560;
 const ctx=canvas.getContext('2d');if(!ctx)throw Error('Canvas indisponível');
 const cover=Math.max(1440/photo.width,2560/photo.height),w=1440/cover,h=2560/cover;
 ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
 ctx.drawImage(photo,(photo.width-w)/2,(photo.height-h)/2,w,h,0,0,1440,2560);
+if(available){ctx.save();ctx.scale(1440/1080,2560/1920);storyRetailCard(ctx,"",available,true);ctx.restore();}
 const jpeg=await new Promise((resolve,reject)=>canvas.toBlob(x=>x?resolve(x):reject(Error('JPEG')),'image/jpeg',.95));
 return new File([jpeg],'Lumen-'+String(p.title||'tenis').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').slice(0,50)+'.jpg',{type:'image/jpeg'});
 }finally{if(typeof photo.close==='function')photo.close()}}
-function warmClean(p){if(!p?.photo||cleanFiles.has(p.link)||cleanPending.has(p.link)||cleanFailures.has(p.link))return;
-cleanPending.add(p.link);cleanJobs.push(p);function work(){if(cleanActive>=1||!cleanJobs.length)return;
-const x=cleanJobs.shift();cleanActive++;cleanPhoto(x).then(f=>{cleanFiles.set(x.link,f);document.querySelectorAll('.ll-foot button').forEach(b=>{if(b.classList.contains('ll-card-share')&&b.dataset.preparing==='1'&&b.closest('[data-hook="product-list-grid-item"]')?.querySelector('[data-hook="product-item-container"]')?.href===x.link){delete b.dataset.preparing;setCardAction(b,'share','Compartilhar produto')}});}).catch(e=>{cleanFailures.add(x.link);console.warn('Lumen foto limpa',e)}).finally(()=>{cleanPending.delete(x.link);cleanActive--;work()})}
+function warmClean(p){if(!p?.photo||!shareAvailable(p))return;const key=shareImageKey(p);if(cleanFiles.has(key)||cleanPending.has(key)||cleanFailures.has(key))return;
+cleanPending.add(key);cleanJobs.push({...p,shareKey:key});function work(){if(cleanActive>=1||!cleanJobs.length)return;
+const x=cleanJobs.shift();cleanActive++;shareCardPhoto(x).then(f=>{cleanFiles.set(x.shareKey,f);document.querySelectorAll('.ll-foot button').forEach(b=>{if(b.classList.contains('ll-card-share')&&b.dataset.preparing==='1'&&b.closest('[data-hook="product-list-grid-item"]')?.querySelector('[data-hook="product-item-container"]')?.href===x.link){delete b.dataset.preparing;setCardAction(b,'share','Compartilhar produto')}});}).catch(e=>{cleanFailures.add(x.shareKey);console.warn('Lumen foto limpa',e)}).finally(()=>{cleanPending.delete(x.shareKey);cleanActive--;work()})}
 while(cleanActive<1&&cleanJobs.length)work()}
 function shareSingleNative(li,button){
  const p=productInfo(li);if(!p||button.disabled)return;
@@ -989,10 +996,11 @@ function shareSingleNative(li,button){
  '📦 *Valor de atacado:* '+p.wholesale,
  '👟 *Numerações disponíveis:* '+(p.sizes.join(', ')||'Consultar disponibilidade'),
  '🔗 *Link de compra:* '+p.link].join('\n\n');
- const file=cleanFiles.get(p.link);
+ const available=shareAvailable(p);if(!available){cardActionNotice("Numerações não disponíveis.");return;}
+ const key=shareImageKey(p),file=cleanFiles.get(key);
  if(!file){
   button.disabled=true;setCardAction(button,'busy','Preparando foto');
-  cleanPhoto(p).then(f=>{cleanFiles.set(p.link,f);cardActionNotice('Foto pronta. Toque novamente em Compartilhar.')}).catch(e=>{console.warn('Lúmen compartilhar foto',e);cardActionNotice('Não foi possível preparar esta foto. Tente novamente.')}).finally(()=>{button.disabled=false;setCardAction(button,'share','Compartilhar produto')});return;
+  shareCardPhoto(p).then(f=>{cleanFiles.set(key,f);cardActionNotice('Foto pronta. Toque novamente em Compartilhar.')}).catch(e=>{console.warn('Lúmen compartilhar foto',e);cardActionNotice('Não foi possível preparar esta foto. Tente novamente.')}).finally(()=>{button.disabled=false;setCardAction(button,'share','Compartilhar produto')});return;
  }
  try{
   if(typeof navigator.share!=='function'||(navigator.canShare&&!navigator.canShare({files:[file]})))throw Error('Compartilhamento indisponível');
