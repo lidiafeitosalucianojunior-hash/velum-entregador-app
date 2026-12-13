@@ -311,7 +311,6 @@ function copyShareCaption(caption){
   let ok=false;try{ok=document.execCommand('copy')}finally{t.remove()}return Promise.resolve(ok);
  }catch(_){return Promise.resolve(false)}
 }
-function isAppleMobileShare(){return /iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)}
 function shareCleanWithCaption(file,caption,title){
  // Copy begins during the tap, but never await it before opening native share.
  // Some iOS targets consume only the image; the clipboard remains a separate fallback.
@@ -325,13 +324,12 @@ function shareCleanWithCaption(file,caption,title){
  });
 }
 function showCardPhoto(file,caption,copyMode){
- const appleCaption=!!caption&&!copyMode&&isAppleMobileShare();let captionCopied=false;
  const old=document.getElementById('ll-card-photo-fallback');if(old)old.remove();
  const url=URL.createObjectURL(file),box=document.createElement('div');
  box.id='ll-card-photo-fallback';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Foto do produto');
  box.style.cssText='position:fixed;inset:0;z-index:2147483640;background:#20170eea;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box';
  const panel=document.createElement('div');panel.style.cssText='background:white;border-radius:15px;padding:14px;width:min(100%,360px);max-height:90dvh;overflow:auto;text-align:center;color:#493626;font:14px Arial,sans-serif';
- const title=document.createElement('p');title.textContent=appleCaption?'1. Copie a legenda. 2. Compartilhe a foto. 3. No WhatsApp, toque em Adicionar legenda e Colar.':copyMode?'Toque e segure a foto para copiar ou salvar.':'Compartilhe ou salve a foto do produto.';panel.append(title);
+ const title=document.createElement('p');title.textContent=copyMode?'Toque e segure a foto para copiar ou salvar.':'Compartilhe ou salve a foto do produto.';panel.append(title);
  const img=document.createElement('img');img.src=url;img.alt='Foto do produto';img.style.cssText='display:block;margin:0 auto 12px;max-width:100%;max-height:55vh;object-fit:contain;-webkit-touch-callout:default;user-select:auto';panel.append(img);
  function btn(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='display:block;width:100%;margin:6px 0;padding:12px;border:1px solid #80654e;background:white;color:#493626;border-radius:8px;font:600 14px Arial';b.onclick=fn;panel.append(b);return b}
  if(copyMode&&typeof ClipboardItem==='function'&&navigator.clipboard?.write)btn('Tentar copiar novamente',()=>{
@@ -339,16 +337,13 @@ function showCardPhoto(file,caption,copyMode){
  });
  if(caption&&!copyMode){
   const text=document.createElement('textarea');text.readOnly=true;text.value=caption;text.setAttribute('aria-label','Legenda do produto');text.style.cssText='width:100%;box-sizing:border-box;min-height:100px;resize:vertical;font:13px Arial;color:#493626;border:1px solid #d7c9b8;border-radius:8px;padding:8px;user-select:text;-webkit-user-select:text';panel.append(text);
-  btn('Copiar legenda',()=>{copyShareCaption(caption).then(ok=>{captionCopied=ok;if(ok){title.textContent='Legenda copiada! Agora compartilhe a foto e cole no campo da legenda do WhatsApp.';if(appleCaption&&shareButton)shareButton.textContent='Compartilhar foto';}else{text.focus();text.select();title.textContent='Selecione e copie a legenda acima antes de compartilhar.';}})});
-
+  btn('Copiar legenda',()=>{copyShareCaption(caption).then(ok=>{if(ok)title.textContent='Legenda copiada. Cole no WhatsApp.';else{text.focus();text.select();title.textContent='Selecione e copie a legenda acima.'}})});
  }
- const shareButton=typeof navigator.share==='function'?btn(appleCaption?'Compartilhar foto':'Compartilhar imagem',()=>{
+ if(typeof navigator.share==='function')btn('Compartilhar imagem',()=>{
   const f=file instanceof File?file:new File([file],'Lumen-produto.'+(file.type==='image/png'?'png':'jpg'),{type:file.type});
   const data={files:[f]};if(caption)data.text=caption;
-  if(appleCaption&&!captionCopied){title.textContent='Copie a legenda primeiro. Se já copiou manualmente, use o botão abaixo.';manualShare.hidden=false;manualShare.style.display='block';return;}
-  try{if(navigator.canShare&&!navigator.canShare({files:[f]}))throw Error('Formato indisponível');(appleCaption?Promise.resolve(navigator.share({files:[f],text:caption})):caption?shareCleanWithCaption(f,caption,''):Promise.resolve(navigator.share(data))).then(close).catch(e=>{if(e?.name!=='AbortError')title.textContent='Use Salvar imagem ou toque e segure a foto.'})}catch(e){title.textContent='Use Salvar imagem ou toque e segure a foto.'}
- }):null;
- const manualShare=appleCaption?btn('Já copiei manualmente · compartilhar',()=>{captionCopied=true;shareButton?.click()}):null;if(manualShare){manualShare.hidden=true;manualShare.style.display='none';}
+  try{if(navigator.canShare&&!navigator.canShare({files:[f]}))throw Error('Formato indisponível');(caption?shareCleanWithCaption(f,caption,''):Promise.resolve(navigator.share(data))).then(close).catch(e=>{if(e?.name!=='AbortError')title.textContent='Use Salvar imagem ou toque e segure a foto.'})}catch(e){title.textContent='Use Salvar imagem ou toque e segure a foto.'}
+ });
  btn('Salvar imagem',()=>{const a=document.createElement('a');a.href=url;a.download=file.name||('Lumen-produto.'+(file.type==='image/png'?'png':'jpg'));document.body.append(a);a.click();a.remove()});
  function close(){box.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
  btn('Fechar',close);box.append(panel);box.addEventListener('click',e=>{if(e.target===box)close()});document.body.append(box);
@@ -936,15 +931,14 @@ function shareSingleNative(li,button){
  '👟 *Numerações disponíveis:* '+(p.sizes.join(', ')||'Consultar disponibilidade'),
  '🔗 *Link de compra:* '+p.link].join('\n\n');
  const file=cleanFiles.get(p.link);
- if(file&&isAppleMobileShare()){showCardPhoto(file,caption,false);return;}
  if(!file){
   button.disabled=true;setCardAction(button,'busy','Preparando foto');
-  cleanPhoto(p).then(f=>{cleanFiles.set(p.link,f);showCardPhoto(f,caption,false)}).catch(e=>{console.warn('Lúmen compartilhar foto',e);cardActionNotice('Não foi possível preparar esta foto. Tente novamente.')}).finally(()=>{button.disabled=false;setCardAction(button,'share','Compartilhar produto')});return;
+  cleanPhoto(p).then(f=>{cleanFiles.set(p.link,f);cardActionNotice('Foto pronta. Toque novamente em Compartilhar.')}).catch(e=>{console.warn('Lúmen compartilhar foto',e);cardActionNotice('Não foi possível preparar esta foto. Tente novamente.')}).finally(()=>{button.disabled=false;setCardAction(button,'share','Compartilhar produto')});return;
  }
  try{
   if(typeof navigator.share!=='function'||(navigator.canShare&&!navigator.canShare({files:[file]})))throw Error('Compartilhamento indisponível');
-  shareCleanWithCaption(file,caption,p.title).catch(e=>{if(e?.name!=='AbortError')showCardPhoto(file,caption,false)});
- }catch(e){showCardPhoto(file,caption,false)}
+  shareCleanWithCaption(file,caption,p.title).catch(e=>{if(e?.name!=='AbortError')cardActionNotice('Não foi possível abrir o compartilhamento. Tente novamente no navegador.')});
+ }catch(e){cardActionNotice('Compartilhamento nativo indisponível neste navegador.')}
 }
 
 /* The secondary dialog lets the customer choose image design and quantity.
