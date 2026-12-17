@@ -63,6 +63,11 @@
       <div class="live" id="live"><i></i><span>Carregando conversas…</span></div>
       <div class="global-ai"><div class="global-ai-info"><b>🤖 IA · WhatsApp e Instagram</b><small id="globalAiDescription">Verificando estado no servidor…</small></div>
       <button id="globalAiButton" type="button" disabled aria-pressed="false">Verificando…</button></div>
+      <div class="alarm-controls" style="display:flex;gap:8px;align-items:center;margin:8px 0">
+        <button type="button" id="alarmEnable" class="filter" aria-pressed="false">🔔 Ativar alarme</button>
+        <button type="button" id="alarmSilence" class="filter" hidden>Silenciar aviso</button>
+        <small id="alarmStatus" role="status">Som desativado</small>
+      </div>
       <div class="stats"><div class="stat"><strong id="total">—</strong><span>Conversas</span></div>
         <div class="stat red"><strong id="waitingCount">—</strong><span>Aguardando humano</span></div>
         <div class="stat green"><strong id="paidCount">—</strong><span>Pagamento aprovado</span></div></div>
@@ -101,6 +106,51 @@ const state={items:[],detail:null,selected:'',filter:'ALL',search:'',
   listing:false,opening:false,working:false,loadingId:'',lastList:'',lastDetail:'',
   mediaCache:new Map(),mediaAttempted:new Set(),mediaInFlight:new Set(),
   listRequestedAt:0,detailRequestedAt:0,globalAiOn:false,globalAiReady:false,globalAiBusy:false,globalRequestedAt:0};
+const alarm={ctx:null,enabled:false,pending:new Set(),silenced:new Set(),timer:null,nodes:[]};
+function stopAlarm(){
+ if(alarm.timer!==null){clearTimeout(alarm.timer);alarm.timer=null}
+ for(const node of alarm.nodes){try{node.stop()}catch(_){}}
+ alarm.nodes=[];
+}
+function alarmOutstanding(){return [...alarm.pending].some(key=>!alarm.silenced.has(key))}
+function updateAlarm(){
+ const btn=$('alarmEnable'),silence=$('alarmSilence'),status=$('alarmStatus');
+ if(!btn||!silence||!status)return;
+ btn.textContent=alarm.enabled?'🔔 Alarme ligado':'🔔 Ativar alarme';btn.setAttribute('aria-pressed',String(alarm.enabled));
+ silence.hidden=!alarmOutstanding();
+ status.textContent=alarm.pending.size?(alarmOutstanding()?'Transferência aguardando atendimento':'Aviso silenciado'):(alarm.enabled?'Monitorando transferências':'Som desativado');
+ if(!alarm.enabled||!alarmOutstanding()){stopAlarm();return}
+ if(alarm.timer===null)ringAlarm();
+}
+function ringAlarm(){
+ if(!alarm.enabled||!alarmOutstanding()||!alarm.ctx||alarm.ctx.state!=='running'){stopAlarm();return}
+ const ctx=alarm.ctx,now=ctx.currentTime;
+ try{
+  alarm.nodes=[];
+  for(let i=0;i<4;i++){
+   const o=ctx.createOscillator(),g=ctx.createGain(),start=now+i*.42;
+   o.type='square';o.frequency.setValueAtTime(i%2?880:660,start);
+   g.gain.setValueAtTime(.001,start);g.gain.linearRampToValueAtTime(.34,start+.025);g.gain.setValueAtTime(.34,start+.25);g.gain.linearRampToValueAtTime(.001,start+.30);
+   o.connect(g);g.connect(ctx.destination);o.start(start);o.stop(start+.31);alarm.nodes.push(o);
+  }
+  alarm.timer=setTimeout(()=>{alarm.timer=null;ringAlarm()},6000);
+ }catch(_){stopAlarm();alarm.enabled=false;updateAlarm()}
+}
+function syncAlarm(items){
+ const next=new Set((Array.isArray(items)?items:[]).filter(x=>x?.modo==='HUMANO'&&x.aguardandoHumano===true&&/^[a-f0-9]{32}\|\d{4}-\d{2}-\d{2}T/.test(String(x.alertaTransferencia||''))).map(x=>x.alertaTransferencia));
+ alarm.pending=next;for(const k of alarm.silenced)if(!next.has(k))alarm.silenced.delete(k);
+ updateAlarm();
+}
+async function toggleAlarm(){
+ if(alarm.enabled){alarm.enabled=false;updateAlarm();return}
+ try{
+  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error('AUDIO');
+  if(!alarm.ctx)alarm.ctx=new Audio();
+  await alarm.ctx.resume();alarm.enabled=alarm.ctx.state==='running';updateAlarm();
+  if(!alarm.enabled)toast('O navegador bloqueou o som. Toque novamente para ativar.',true);
+ }catch(_){alarm.enabled=false;updateAlarm();toast('Não foi possível ativar o som neste navegador.',true)}
+}
+
 function post(type,payload={}){window.parent.postMessage({source:'LUMEN_ADMIN_PANEL',type,payload},'*')}
 function esc(x){return String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]))}
 const initials=x=>String(x||'C').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase();
@@ -353,6 +403,7 @@ function onResponse(data){
          {codigo:'CONVERSANDO',rotulo:x.modo==='HUMANO'?'Atendimento humano':'Em atendimento IA',cor:'azul'},
        aguardandoHumano:x.modo==='HUMANO'&&!x.assumidaPor,
        pagamentoConfirmado:false});
+   if(type==='CONVERSAS_LIST_RESULT'&&payload.degradado!==true)syncAlarm(state.items);
    renderCounts(payload.contadores);renderList();
    if(antigo||payload.degradado===true||
       payload.contadores?.pagamentosConfirmados===null)
@@ -403,6 +454,7 @@ function onResponse(data){
  if(type==='CONVERSAS_MODE_RESULT'){
   state.working=false;
   if(payload.ok){
+   if(payload.conversa?.id&&!payload.conversa.alertaTransferencia){for(const k of alarm.pending)if(k.startsWith(payload.conversa.id+'|'))alarm.pending.delete(k);updateAlarm()}
    toast(payload.mensagem||'Modo atualizado.');
    listRequest();detailRequest();
   }else{toast(payload.mensagem||'Não foi possível alterar a IA.',true);detailRequest();}
@@ -437,11 +489,14 @@ document.querySelectorAll('.filter').forEach(btn=>btn.addEventListener('click',(
 }));
 $('globalAiButton').addEventListener('click',()=>{if(!state.globalAiReady||state.globalAiBusy)return;state.globalAiBusy=true;updateGlobalAi();post('CONVERSAS_GLOBAL_SET',{ativo:!state.globalAiOn})});
 $('backPanel').addEventListener('click',()=>post('CONVERSAS_BACK'));
+$('alarmEnable')?.addEventListener('click',toggleAlarm);
+$('alarmSilence')?.addEventListener('click',()=>{for(const k of alarm.pending)alarm.silenced.add(k);updateAlarm()});
+window.addEventListener('pagehide',stopAlarm);
 $('refresh').addEventListener('click',()=>{listRequest();detailRequest()});
 $('send').addEventListener('click',send);
 $('text').addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();send()}});
 window.addEventListener('message',ev=>{if(ev.source!==window.parent)return;onResponse(ev.data)});
-window.setInterval(()=>{if(document.hidden)return;listRequest();detailRequest();if(Date.now()-state.globalRequestedAt>30000)globalAiRequest()},10000);
+window.setInterval(()=>{listRequest();if(!document.hidden)detailRequest();if(Date.now()-state.globalRequestedAt>30000)globalAiRequest()},10000);
 window.addEventListener('pageshow',()=>{listRequest();globalAiRequest()});
 window.addEventListener('focus',()=>{listRequest();detailRequest()});
 updateGlobalAi();globalAiRequest();listRequest();
